@@ -948,3 +948,185 @@ reshape_tests!(
     [-1.5, 0.0, 0.5, 1.0, 2.0, 3.0],
     9.0
 );
+
+macro_rules! clip_tests {
+    ($module:ident, $array:ty, $element:ty) => {
+        mod $module {
+            use super::*;
+
+            fn clip(input: $array, lo: $element, hi: $element) -> $array {
+                let receiver = <$array>::new(input.slice().to_vec());
+                receiver.clip(input, lo, hi)
+            }
+
+            #[test]
+            fn clips_values_outside_inclusive_bounds() {
+                let input = <$array>::new(vec![-1 as $element, 2 as $element, 9 as $element]);
+                let result = clip(input, 0 as $element, 5 as $element);
+
+                assert_eq!(
+                    result.slice(),
+                    &[0 as $element, 2 as $element, 5 as $element]
+                );
+            }
+
+            #[test]
+            fn preserves_boundaries_and_order_across_input_lengths() {
+                let values = [5, -1, 2, 0, 9, 4, 1].map(|value| value as $element);
+                let clipped = [5, 0, 2, 0, 5, 4, 1].map(|value| value as $element);
+
+                for len in [0, 1, 3, 4, 5, 7, 8, 9, 15, 16, 17, 1025, 65_537] {
+                    let input = <$array>::new(values.iter().copied().cycle().take(len).collect());
+                    let result = clip(input, 0 as $element, 5 as $element);
+                    let expected: Vec<_> = clipped.iter().copied().cycle().take(len).collect();
+
+                    assert_eq!(result.slice(), expected.as_slice(), "input length {len}");
+                }
+            }
+
+            #[test]
+            fn clips_to_upper_bound_when_lower_bound_exceeds_it() {
+                let values = [-1, 0, 2, 5, 9].map(|value| value as $element);
+                let lo = 5 as $element;
+                let hi = 0 as $element;
+                let result = clip(<$array>::new(values.to_vec()), lo, hi);
+
+                assert_eq!(result.slice(), &[hi; 5]);
+            }
+
+            #[test]
+            fn empty_input_stays_empty_with_equal_or_reversed_bounds() {
+                for (lo, hi) in [(2, 2), (5, 0)] {
+                    let result = clip(<$array>::new(vec![]), lo as $element, hi as $element);
+
+                    assert!(result.slice().is_empty());
+                    assert_eq!(result.shape(), &[0]);
+                }
+            }
+
+            #[test]
+            fn ordered_bounds_preserve_multidimensional_shape() {
+                let values = [-1, 0, 1, 2, 3, 4].map(|value| value as $element);
+                let input = <$array>::reshape_cp(&<$array>::new(values.to_vec()), &[2, 3]);
+                let result = clip(input, 0 as $element, 3 as $element);
+
+                assert_eq!(result.shape(), &[2, 3]);
+                assert_eq!(
+                    result.slice(),
+                    &[0, 0, 1, 2, 3, 3].map(|value| value as $element)
+                );
+            }
+
+            #[test]
+            fn equal_or_reversed_bounds_return_a_flat_filled_array() {
+                let values = [-1, 0, 1, 2, 3, 4].map(|value| value as $element);
+                for (lo, hi) in [(2, 2), (5, 0)] {
+                    let input = <$array>::reshape_cp(&<$array>::new(values.to_vec()), &[2, 3]);
+                    let result = clip(input, lo as $element, hi as $element);
+
+                    assert_eq!(result.shape(), &[6]);
+                    assert_eq!(result.slice(), &[hi as $element; 6]);
+                }
+            }
+
+            #[test]
+            fn clips_to_a_single_value_when_bounds_are_equal() {
+                let values = [-1, 2, 9].map(|value| value as $element);
+                let bound = 2 as $element;
+                let result = clip(<$array>::new(values.to_vec()), bound, bound);
+
+                assert_eq!(result.slice(), &[bound; 3]);
+            }
+        }
+    };
+}
+
+clip_tests!(clip_i32, SignedInt32Array, i32);
+clip_tests!(clip_f32, SignedF32Array, f32);
+clip_tests!(clip_f64, SignedF64Array, f64);
+
+#[test]
+fn clip_i32_handles_extreme_elements() {
+    let lo = i32::MIN + 1;
+    let hi = i32::MAX - 1;
+    let receiver = SignedInt32Array::new(vec![]);
+    let input = SignedInt32Array::new(vec![i32::MIN, 0, i32::MAX]);
+
+    assert_eq!(receiver.clip(input, lo, hi).slice(), &[lo, 0, hi]);
+}
+
+macro_rules! float_clip_edge_tests {
+    ($module:ident, $array:ty, $element:ty) => {
+        mod $module {
+            use super::*;
+
+            fn clip(values: &[$element], lo: $element, hi: $element) -> $array {
+                <$array>::new(vec![]).clip(<$array>::new(values.to_vec()), lo, hi)
+            }
+
+            #[test]
+            fn nan_element_survives_ordered_bounds_and_is_overwritten_by_fill() {
+                let values = [<$element>::NAN, -2.0, 2.0];
+                let ordered = clip(&values, -1.0, 1.0);
+
+                assert!(ordered.slice()[0].is_nan());
+                assert_eq!(&ordered.slice()[1..], &[-1.0, 1.0]);
+
+                for (lo, hi) in [(1.0, 1.0), (1.0, -1.0)] {
+                    assert_eq!(clip(&values, lo, hi).slice(), &[hi; 3]);
+                }
+            }
+
+            #[test]
+            fn nan_bounds_leave_the_corresponding_side_unclipped() {
+                let values = [-2.0, 0.0, 2.0];
+                let nan = <$element>::NAN;
+
+                assert_eq!(clip(&values, nan, 1.0).slice(), &[-2.0, 0.0, 1.0]);
+                assert_eq!(clip(&values, -1.0, nan).slice(), &[-1.0, 0.0, 2.0]);
+                assert_eq!(clip(&values, nan, nan).slice(), &values);
+            }
+
+            #[test]
+            fn clips_infinite_elements_only_on_sides_with_finite_bounds() {
+                let neg_inf = <$element>::NEG_INFINITY;
+                let pos_inf = <$element>::INFINITY;
+                let values = [neg_inf, 0.0, pos_inf];
+
+                assert_eq!(clip(&values, -1.0, 1.0).slice(), &[-1.0, 0.0, 1.0]);
+                assert_eq!(clip(&values, neg_inf, 1.0).slice(), &[neg_inf, 0.0, 1.0]);
+                assert_eq!(clip(&values, -1.0, pos_inf).slice(), &[-1.0, 0.0, pos_inf]);
+                assert_eq!(clip(&values, neg_inf, pos_inf).slice(), &values);
+            }
+
+            #[test]
+            fn equal_signed_zero_bounds_fill_with_the_lower_bounds_sign() {
+                let values = [-1.0, -0.0, 0.0, 1.0];
+                for (lo, hi) in [(-0.0, 0.0), (0.0, -0.0)] {
+                    let result = clip(&values, lo, hi);
+
+                    assert_eq!(result.len(), values.len());
+                    for actual in result.slice() {
+                        assert_eq!(actual.to_bits(), lo.to_bits());
+                    }
+                }
+            }
+
+            #[test]
+            fn ordered_bounds_preserve_the_sign_of_zero_at_an_endpoint() {
+                let values: [$element; 2] = [-0.0, 0.0];
+                for (lo, hi) in [(0.0, 1.0), (-1.0, -0.0)] {
+                    let result = clip(&values, lo, hi);
+
+                    assert_eq!(result.len(), values.len());
+                    for (&actual, expected) in result.slice().iter().zip(values) {
+                        assert_eq!(actual.to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    };
+}
+
+float_clip_edge_tests!(clip_f32_edges, SignedF32Array, f32);
+float_clip_edge_tests!(clip_f64_edges, SignedF64Array, f64);

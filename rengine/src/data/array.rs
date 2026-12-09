@@ -73,6 +73,8 @@ pub trait NumericArrayExtras<T>: ArrayExtras<T> {
     fn range(start: T, end: T, step: T, exclusive: bool) -> Self;
 
     fn linspace(start: T, end: T, num_elements: usize) -> Self;
+
+    fn clip(&self, elements: Array<T>, lowest: T, highest: T) -> Self;
 }
 
 macro_rules! step_check {
@@ -105,7 +107,6 @@ macro_rules! arr_decorator {
         }
     };
 }
-
 macro_rules! int_arr_decorator {
     ($array_type:ty, $inner_type:ty) => {
         impl NumericArrayExtras<$inner_type> for $array_type {
@@ -119,6 +120,31 @@ macro_rules! int_arr_decorator {
             }
             fn linspace(start: $inner_type, end: $inner_type, num_elements: usize) -> Self {
                 todo!()
+            }
+            // treating integers special, floats need to be expanded for rounding, so we have to implement this twice
+            fn clip(
+                &self,
+                mut elements: $array_type,
+                lowest: $inner_type,
+                highest: $inner_type,
+            ) -> Self {
+                if lowest == highest {
+                    return <$array_type>::fill(elements.len(), lowest);
+                }
+                if lowest > highest {
+                    return <$array_type>::fill(elements.len(), highest);
+                }
+                // no need to check NAN, that applies to floats only, so we'll do that in the float macro
+                let the_slice = elements.mut_slice();
+                for elem in the_slice {
+                    // micro-op, prevent the second conditional from even being evaluated. secondary if will still force no matter what
+                    if *elem < lowest {
+                        *elem = lowest;
+                    } else if *elem > highest {
+                        *elem = highest;
+                    }
+                }
+                elements
             }
         }
     };
@@ -205,6 +231,33 @@ macro_rules! float_arr_decorator {
                 };
 
                 result
+            }
+            // separate implementation for floats to handle rounding conditions
+            fn clip(
+                &self,
+                mut elements: $array_type,
+                lowest: $inner_type,
+                highest: $inner_type,
+            ) -> Self {
+                let low = lowest as f64;
+                let high = highest as f64;
+                if low == high {
+                    return <$array_type>::fill(elements.len(), lowest);
+                }
+                if low > high {
+                    return <$array_type>::fill(elements.len(), highest);
+                }
+                // no need to check NAN, that applies to floats only, so we'll do that in the float macro
+                let the_slice = elements.mut_slice();
+                for elem in the_slice {
+                    // micro-op, prevent the second conditional from even being evaluated. secondary if will still force no matter what
+                    if *elem < lowest {
+                        *elem = lowest;
+                    } else if *elem > highest {
+                        *elem = highest;
+                    }
+                }
+                elements
             }
         }
     };

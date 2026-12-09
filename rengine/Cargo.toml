@@ -14,5 +14,6 @@ ndarray-linalg = { version = "0.18.1", default-features = false }
 rayon = "1.11.0"
 blas-src = { version = "0.14.0", features = ["accelerate"] }
 blas = { version = "0.23.0", default-features = true }
+zench = "0.2.1"
 
 
