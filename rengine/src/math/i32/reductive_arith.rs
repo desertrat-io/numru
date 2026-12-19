@@ -84,6 +84,34 @@ pub fn max(vector: SignedInt32Array, mode: Mode) -> i32 {
     result
 }
 
+pub fn elem_max(left_vector: SignedInt32Array, right_vector: SignedInt32Array) -> SignedInt32Array {
+    assert_eq!(
+        left_vector.len(),
+        right_vector.len(),
+        "Vector lengths must match"
+    );
+    let mut accumulator: Vec<_> = Vec::with_capacity(left_vector.len());
+    for i in 0..left_vector.len() {
+        accumulator.push(left_vector.slice()[i].max(right_vector.slice()[i]));
+    }
+
+    SignedInt32Array::new(accumulator)
+}
+
+pub fn elem_min(left_vector: SignedInt32Array, right_vector: SignedInt32Array) -> SignedInt32Array {
+    assert_eq!(
+        left_vector.len(),
+        right_vector.len(),
+        "Vector lengths must match"
+    );
+    let mut accumulator: Vec<_> = Vec::with_capacity(left_vector.len());
+    for i in 0..left_vector.len() {
+        accumulator.push(left_vector.slice()[i].min(right_vector.slice()[i]));
+    }
+
+    SignedInt32Array::new(accumulator)
+}
+
 pub fn mean(vector: SignedInt32Array, mode: Mode) -> i32 {
     // this is actually much simpler than before because we can just reuse sum and divide
     // at the end of processing
