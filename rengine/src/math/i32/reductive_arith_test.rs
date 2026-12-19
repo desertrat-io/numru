@@ -3,7 +3,7 @@
 mod tests {
     use crate::data::array::SignedInt32Array;
     use crate::math::i32::reductive_arg::argmin;
-    use crate::math::i32::reductive_arith::{l2_norm, max, mean, min, sum};
+    use crate::math::i32::reductive_arith::{elem_max, elem_min, l2_norm, max, mean, min, sum};
     use crate::matrix::ops::Mode;
 
     const EMPTY: &[i32] = &[];
@@ -35,6 +35,122 @@ mod tests {
     }
     fn signed_int_vector(values: &[i32]) -> SignedInt32Array {
         SignedInt32Array::new(values.to_vec())
+    }
+
+    fn assert_elem_max(left: &[i32], right: &[i32], expected: &[i32]) {
+        let result = elem_max(signed_int_vector(left), signed_int_vector(right));
+        assert_eq!(result.slice(), expected);
+    }
+
+    #[test]
+    fn elem_max_selects_each_position_independently() {
+        assert_elem_max(&[1, 5], &[2, 3], &[2, 5]);
+        assert_elem_max(&[2, 3], &[1, 5], &[2, 5]);
+    }
+
+    #[test]
+    fn elem_max_handles_empty_and_singleton_inputs() {
+        assert_elem_max(EMPTY, EMPTY, EMPTY);
+        assert_elem_max(&[-2], &[-7], &[-2]);
+        assert_elem_max(&[-7], &[-2], &[-2]);
+    }
+
+    #[test]
+    fn elem_max_handles_signed_extremes_zeros_and_ties() {
+        // The NaN cases in issue #19 do not apply to i32.
+        assert_elem_max(
+            &[i32::MIN, i32::MAX, -4, -8, 0, -1, i32::MIN],
+            &[i32::MAX, i32::MIN, -9, -8, -1, 0, i32::MIN],
+            &[i32::MAX, i32::MAX, -4, -8, 0, 0, i32::MIN],
+        );
+    }
+
+    #[test]
+    fn elem_max_matches_scalar_max_across_vector_and_chunk_boundaries() {
+        for boundary in [4, PAR_CHUNK_SIZE, 2 * PAR_CHUNK_SIZE] {
+            for len in boundary - 1..=boundary + 1 {
+                let left: Vec<_> = (0..len as i32).map(|i| i % 17 - 8).collect();
+                let right: Vec<_> = (0..len as i32).map(|i| 6 - i % 13).collect();
+                let expected: Vec<_> = left.iter().zip(&right).map(|(&a, &b)| a.max(b)).collect();
+                assert_elem_max(&left, &right, &expected);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_max_rejects_shorter_left_input_without_broadcasting() {
+        elem_max(signed_int_vector(&[1]), signed_int_vector(THREE_ASC));
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_max_rejects_shorter_right_input_without_truncating() {
+        elem_max(signed_int_vector(FIVE_ASC), signed_int_vector(FOUR_ASC));
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_max_rejects_one_empty_input() {
+        elem_max(signed_int_vector(EMPTY), signed_int_vector(FOUR_ASC));
+    }
+
+    fn assert_elem_min(left: &[i32], right: &[i32], expected: &[i32]) {
+        let result = elem_min(signed_int_vector(left), signed_int_vector(right));
+        assert_eq!(result.slice(), expected);
+    }
+
+    #[test]
+    fn elem_min_selects_each_position_independently() {
+        assert_elem_min(&[1, 5], &[2, 3], &[1, 3]);
+        assert_elem_min(&[2, 3], &[1, 5], &[1, 3]);
+    }
+
+    #[test]
+    fn elem_min_handles_empty_and_singleton_inputs() {
+        assert_elem_min(EMPTY, EMPTY, EMPTY);
+        assert_elem_min(&[-2], &[-7], &[-7]);
+        assert_elem_min(&[-7], &[-2], &[-7]);
+    }
+
+    #[test]
+    fn elem_min_handles_signed_extremes_zeros_and_ties() {
+        // The NaN cases in issue #19 do not apply to i32.
+        assert_elem_min(
+            &[i32::MIN, i32::MAX, -4, -8, 0, -1, i32::MIN],
+            &[i32::MAX, i32::MIN, -9, -8, -1, 0, i32::MIN],
+            &[i32::MIN, i32::MIN, -9, -8, -1, -1, i32::MIN],
+        );
+    }
+
+    #[test]
+    fn elem_min_matches_scalar_min_across_vector_and_chunk_boundaries() {
+        for boundary in [4, PAR_CHUNK_SIZE, 2 * PAR_CHUNK_SIZE] {
+            for len in boundary - 1..=boundary + 1 {
+                let left: Vec<_> = (0..len as i32).map(|i| i % 17 - 8).collect();
+                let right: Vec<_> = (0..len as i32).map(|i| 6 - i % 13).collect();
+                let expected: Vec<_> = left.iter().zip(&right).map(|(&a, &b)| a.min(b)).collect();
+                assert_elem_min(&left, &right, &expected);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_min_rejects_shorter_left_input_without_broadcasting() {
+        elem_min(signed_int_vector(&[1]), signed_int_vector(THREE_ASC));
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_min_rejects_shorter_right_input_without_truncating() {
+        elem_min(signed_int_vector(FIVE_ASC), signed_int_vector(FOUR_ASC));
+    }
+
+    #[test]
+    #[should_panic]
+    fn elem_min_rejects_one_empty_input() {
+        elem_min(signed_int_vector(EMPTY), signed_int_vector(FOUR_ASC));
     }
 
     #[test]
