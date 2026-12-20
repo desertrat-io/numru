@@ -214,6 +214,12 @@ Prefer validating behavior in the lowest layer that can reliably express the req
 
 Performance-sensitive changes in `rengine` should include benchmarks when practical.
 
+In order to prevent the generation of tests that pass the function whether or not it's correct, do not look at the
+implementation or anything but the function signature when generating tests. Instead, you must generate tests according
+to the acceptance criteria or any kind of example in the github issue. When a person or agent asks or says to generate
+tests, you must ask which github issue they are referring to in the numru repository and generate tests according to
+that issue only.
+
 ## Dependency Guidance
 
 Add dependencies conservatively.
