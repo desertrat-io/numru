@@ -1130,3 +1130,160 @@ macro_rules! float_clip_edge_tests {
 
 float_clip_edge_tests!(clip_f32_edges, SignedF32Array, f32);
 float_clip_edge_tests!(clip_f64_edges, SignedF64Array, f64);
+
+mod sign_tests {
+    use super::*;
+    use crate::data::array::Array;
+
+    #[test]
+    fn signed_i32_preserves_element_order_and_handles_extremes() {
+        let input = SignedInt32Array::new(vec![i32::MAX, -42, 0, i32::MIN, 7]);
+        let signs: Array<i8> = NumericArrayExtras::sign(&input);
+        assert_eq!(signs.slice(), &[1, -1, 0, -1, 1]);
+    }
+
+    #[test]
+    fn empty_numeric_arrays_return_empty_signs() {
+        assert!(SignedInt32Array::new(vec![]).sign().slice().is_empty());
+        assert!(SignedF32Array::new(vec![]).sign().slice().is_empty());
+        assert!(SignedF64Array::new(vec![]).sign().slice().is_empty());
+    }
+
+    // Check each possible tail length without allocating a second large vector.
+    macro_rules! check_sign_lengths {
+        ($array:ident, $cases:expr, $lengths:expr) => {{
+            let cases = $cases;
+            for len in $lengths {
+                let values = cases.iter().cycle().take(len).map(|&(x, _)| x).collect();
+                let input = $array::new(values);
+                let signs: Array<i8> = input.sign();
+                assert_eq!(signs.len(), len);
+                assert_eq!(signs.shape(), input.shape());
+                for (i, &actual) in signs.slice().iter().enumerate() {
+                    let expected = cases[i % cases.len()].1;
+                    assert_eq!(
+                        actual,
+                        expected,
+                        "{} length {len}, index {i}",
+                        stringify!($array)
+                    );
+                }
+            }
+        }};
+    }
+
+    const INT_CASES: [(i32, i8); 7] = [
+        (i32::MIN, -1),
+        (0, 0),
+        (1, 1),
+        (-1, -1),
+        (i32::MAX, 1),
+        (-128, -1),
+        (256, 1),
+    ];
+
+    #[test]
+    fn integer_singletons_and_boundary_lengths() {
+        for case in INT_CASES {
+            check_sign_lengths!(SignedInt32Array, [case], [1, 65]);
+        }
+        check_sign_lengths!(SignedInt32Array, INT_CASES, 1..=129);
+    }
+
+    macro_rules! float_sign_tests {
+        ($module:ident, $array:ident, $float:ident) => {
+            mod $module {
+                use super::*;
+
+                pub(super) const CASES: [($float, i8); 13] = [
+                    ($float::NAN, i8::MIN),
+                    (-0.0, 0),
+                    ($float::MAX, 1),
+                    ($float::MIN, -1),
+                    (0.0, 0),
+                    ($float::NEG_INFINITY, -1),
+                    ($float::INFINITY, 1),
+                    (-$float::MIN_POSITIVE, -1),
+                    ($float::MIN_POSITIVE, 1),
+                    (-$float::NAN, i8::MIN),
+                    (-0.5, -1),
+                    (1.0, 1),
+                    (-1.0, -1),
+                ];
+
+                #[test]
+                fn singletons_uniform_inputs_and_boundary_lengths() {
+                    for case in CASES {
+                        check_sign_lengths!($array, [case], [1, 65]);
+                    }
+                    check_sign_lengths!($array, CASES, 1..=129);
+                }
+
+                #[test]
+                fn largest_subnormals_and_distinct_nan_payloads() {
+                    let subnormal = $float::from_bits($float::MIN_POSITIVE.to_bits() - 1);
+                    let nan = $float::from_bits($float::INFINITY.to_bits() | 1);
+                    let payload = $float::from_bits($float::NAN.to_bits() | 0x1234);
+                    let values = [nan, -nan, subnormal, -subnormal, payload, -payload];
+                    let input = $array::new(values.to_vec());
+                    let sentinel = i8::MIN;
+                    let expected = [sentinel, sentinel, 1, -1, sentinel, sentinel];
+                    assert_eq!(input.sign().slice(), &expected);
+                    for (actual, original) in input.slice().iter().zip(values) {
+                        assert_eq!(actual.to_bits(), original.to_bits());
+                    }
+                }
+
+                #[test]
+                fn fractions_and_subnormals_keep_their_sign() {
+                    let tiny = $float::from_bits(1);
+                    let input = $array::new(vec![-0.25, tiny, 0.75, -tiny]);
+                    let signs: Array<i8> = NumericArrayExtras::sign(&input);
+                    assert_eq!(signs.slice(), &[-1, 1, 1, -1]);
+                }
+
+                #[test]
+                fn both_signed_zeros_return_zero() {
+                    let input = $array::new(vec![-0.0, 0.0]);
+                    assert_eq!(input.sign().slice(), &[0, 0]);
+                }
+
+                #[test]
+                fn infinities_keep_their_sign() {
+                    let input = $array::new(vec![$float::INFINITY, $float::NEG_INFINITY]);
+                    assert_eq!(input.sign().slice(), &[1, -1]);
+                }
+
+                #[test]
+                fn nan_returns_the_i8_min_sentinel() {
+                    let input = $array::new(vec![-1.0, $float::NAN, 0.0, -$float::NAN, 1.0]);
+                    assert_eq!(input.sign().slice(), &[-1, i8::MIN, 0, i8::MIN, 1]);
+                }
+            }
+        };
+    }
+
+    float_sign_tests!(sign_f32, SignedF32Array, f32);
+    float_sign_tests!(sign_f64, SignedF64Array, f64);
+
+    #[test]
+    fn long_vectors_preserve_every_sign() {
+        // Run sequentially to bound peak memory. Leave an uneven final chunk.
+        const LEN: usize = 10_000_003;
+        check_sign_lengths!(SignedInt32Array, INT_CASES, [LEN]);
+        check_sign_lengths!(SignedF32Array, sign_f32::CASES, [LEN]);
+        check_sign_lengths!(SignedF64Array, sign_f64::CASES, [LEN]);
+    }
+}
+
+#[test]
+fn sign_is_unavailable_on_bool_arrays() {
+    // A numeric trait implementation would make this call ambiguous.
+    // An inherent sign returning an array would fail the unit type check.
+    trait Fallback {
+        fn sign(&self) {}
+    }
+    impl Fallback for BoolArray {}
+
+    let _: () = BoolArray::new(vec![]).sign();
+}
