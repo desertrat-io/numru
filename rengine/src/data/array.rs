@@ -75,6 +75,10 @@ pub trait NumericArrayExtras<T>: ArrayExtras<T> {
     fn linspace(start: T, end: T, num_elements: usize) -> Self;
 
     fn clip(&self, elements: Array<T>, lowest: T, highest: T) -> Self;
+
+    // numpy deviation, more memory efficient as we don't return a vector of the same type since
+    // it only holds a single int per index, regardless of vector length
+    fn sign(&self) -> Array<i8>;
 }
 
 macro_rules! step_check {
@@ -145,6 +149,14 @@ macro_rules! int_arr_decorator {
                     }
                 }
                 elements
+            }
+
+            fn sign(&self) -> Array<i8> {
+                let mut accumulator: Vec<i8> = Vec::with_capacity(self.len());
+                for &elem in &self.data {
+                    accumulator.push(elem.signum() as i8);
+                }
+                Array::new(accumulator)
             }
         }
     };
@@ -258,6 +270,22 @@ macro_rules! float_arr_decorator {
                     }
                 }
                 elements
+            }
+
+            // slight deviations from numpy for memory efficiency
+            fn sign(&self) -> Array<i8> {
+                let mut accumulator: Vec<i8> = Vec::with_capacity(self.len());
+                for &elem in &self.data {
+                    // really the only special handler needed for floats, ints don't have negative 0
+                    if elem == -0.0 {
+                        accumulator.push(0.0 as i8);
+                    } else if elem.is_nan() {
+                        accumulator.push(i8::MIN as i8);
+                    } else {
+                        accumulator.push(elem.signum() as i8);
+                    }
+                }
+                Array::new(accumulator)
             }
         }
     };
