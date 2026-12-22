@@ -18,13 +18,16 @@
 use crate::data::array::SignedF32Array;
 
 use crate::matrix::ops::{
-    Mode, binary_op_1, binary_op_2, binary_op_3, neon_1, neon_2, neon_3, par_1, par_2, par_3,
+    Mode, NUM_FLOAT_LANES_32, PAR_CHUNK_SIZE, binary_op_1, binary_op_2, binary_op_3, neon_1,
+    neon_2, neon_3, par_1, par_2, par_3,
 };
 
+use rayon::prelude::*;
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::{
     vabsq_f32, vaddq_f32, vdivq_f32, vfmaq_f32, vmulq_f32, vnegq_f32, vsqrtq_f32, vsubq_f32,
 };
+use std::arch::aarch64::{vld1q_f32, vrndmq_f32, vrndnq_f32, vst1q_f32};
 
 /// Single abstraction point of entry
 /// The returned function is preconfigured to represent a fast operational loop based on the op
@@ -187,6 +190,115 @@ pub fn div(left: SignedF32Array, right: SignedF32Array, mode: Mode) -> SignedF32
     result
 }
 
+#[cfg(target_arch = "aarch64")]
+pub fn round(vector: SignedF32Array, mode: Mode) -> SignedF32Array {
+    match mode {
+        Mode::Normal => SignedF32Array::new(
+            vector
+                .slice()
+                .iter()
+                .map(|item| round_scalar_32(*item))
+                .collect(),
+        ),
+        Mode::Neon => {
+            let mut result = SignedF32Array::default_padded(vector.len());
+            SignedF32Array::new(round_neon_32(vector.slice(), result.mut_slice()).to_vec())
+        }
+        Mode::ParNeon => {
+            let mut result = SignedF32Array::default_padded(vector.len());
+            round_par_neon_32(vector.slice(), result.mut_slice());
+            SignedF32Array::new(result.slice().to_vec())
+        }
+    }
+}
+
+fn round_scalar_32(value: f32) -> f32 {
+    f32::round_ties_even(value)
+}
+
+fn round_neon_32<'a>(value: &[f32], result: &'a mut [f32]) -> &'a [f32] {
+    let len = value.len();
+    let mem_chunks = len / NUM_FLOAT_LANES_32;
+    let result = result;
+    println!("mem_chunks: {}", mem_chunks);
+    unsafe {
+        for i in 0..mem_chunks {
+            let idx = i * NUM_FLOAT_LANES_32;
+            let v_left = vld1q_f32(value.as_ptr().add(idx));
+            let v_result = vrndnq_f32(v_left);
+            vst1q_f32(result.as_mut_ptr().add(idx), v_result);
+        }
+    }
+
+    for i in (mem_chunks * NUM_FLOAT_LANES_32)..len {
+        result[i] = round_scalar_32(value[i]);
+    }
+    result
+}
+
+fn round_par_neon_32(value: &[f32], result: &mut [f32]) {
+    result
+        .par_chunks_mut(PAR_CHUNK_SIZE)
+        .zip(value.par_chunks(PAR_CHUNK_SIZE))
+        .for_each(|(chunk, value)| {
+            round_neon_32(value, chunk);
+        });
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn floor(vector: SignedF32Array, mode: Mode) -> SignedF32Array {
+    match mode {
+        Mode::Normal => SignedF32Array::new(
+            vector
+                .slice()
+                .iter()
+                .map(|item| floor_scalar_32(*item))
+                .collect(),
+        ),
+        Mode::Neon => {
+            let mut result = SignedF32Array::default_padded(vector.len());
+            SignedF32Array::new(floor_neon_32(vector.slice(), result.mut_slice()).to_vec())
+        }
+        Mode::ParNeon => {
+            let mut result = SignedF32Array::default_padded(vector.len());
+            floor_par_neon_32(vector.slice(), result.mut_slice());
+            SignedF32Array::new(result.slice().to_vec())
+        }
+    }
+}
+
+fn floor_scalar_32(value: f32) -> f32 {
+    f32::floor(value)
+}
+
+fn floor_neon_32<'a>(value: &[f32], result: &'a mut [f32]) -> &'a [f32] {
+    let len = value.len();
+    let mem_chunks = len / NUM_FLOAT_LANES_32;
+    let result = result;
+    println!("mem_chunks: {}", mem_chunks);
+    unsafe {
+        for i in 0..mem_chunks {
+            let idx = i * NUM_FLOAT_LANES_32;
+            let v_left = vld1q_f32(value.as_ptr().add(idx));
+            let v_result = vrndmq_f32(v_left);
+            vst1q_f32(result.as_mut_ptr().add(idx), v_result);
+        }
+    }
+
+    for i in (mem_chunks * NUM_FLOAT_LANES_32)..len {
+        result[i] = floor_scalar_32(value[i]);
+    }
+    result
+}
+
+fn floor_par_neon_32(value: &[f32], result: &mut [f32]) {
+    result
+        .par_chunks_mut(PAR_CHUNK_SIZE)
+        .zip(value.par_chunks(PAR_CHUNK_SIZE))
+        .for_each(|(chunk, value)| {
+            floor_neon_32(value, chunk);
+        });
+}
 /// Fused operations
 #[cfg(target_arch = "aarch64")]
 pub fn add_mul(
